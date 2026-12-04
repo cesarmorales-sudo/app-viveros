@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Control Agronómico - Viveros</title>
+  <style>
+    :root { --verde: #1b5e20; --verde-claro: #e8f5e9; --rojo: #c62828; --amarillo: #f57f17; --azul: #1565c0; --gris: #f4f6f8; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; background: var(--gris); color: #222; }
+    header { background: var(--verde); color: white; padding: 16px; text-align: center; font-size: 1.2rem; font-weight: bold; box-shadow: 0 2px 4px rgba(0,0,0,0.2); }
+    .container { max-width: 600px; margin: 0 auto; padding: 16px; }
+    .tabs { display: flex; gap: 6px; margin-bottom: 16px; }
+    .tab { flex: 1; padding: 11px 6px; border: none; border-radius: 8px; font-weight: bold; font-size: 0.88rem; cursor: pointer; background: #ddd; color: #333; }
+    .tab.active { background: var(--verde); color: white; }
+    .card { background: white; border-radius: 10px; padding: 16px; margin-bottom: 12px; box-shadow: 0 2px 5px rgba(0,0,0,0.08); }
+    .alerta { border-left: 6px solid var(--amarillo); }
+    .alerta.vencida { border-left-color: var(--rojo); background: #ffebee; }
+    .historial-card { border-left: 6px solid var(--azul); }
+    .badge { display: inline-block; padding: 4px 8px; border-radius: 4px; font-size: 0.75rem; font-weight: bold; color: white; background: var(--amarillo); }
+    .badge.vencida { background: var(--rojo); }
+    .badge.hecho { background: var(--azul); }
+    label { display: block; font-weight: 600; margin-top: 12px; margin-bottom: 4px; font-size: 0.9rem; }
+    select, input, textarea { width: 100%; padding: 12px; border: 1px solid #ccc; border-radius: 8px; font-size: 1rem; box-sizing: border-box; background: white; }
+    .filtro-box { background: white; padding: 12px; border-radius: 10px; margin-bottom: 14px; box-shadow: 0 1px 4px rgba(0,0,0,0.06); }
+    .filtro-box label { margin-top: 0; font-size: 0.85rem; color: #555; }
+    button.submit { width: 100%; padding: 14px; background: var(--verde); color: white; border: none; border-radius: 8px; font-size: 1.05rem; font-weight: bold; margin-top: 20px; cursor: pointer; }
+    button.submit:disabled { background: #888; }
+    .hidden { display: none; }
+    .info-dosis { background: var(--verde-claro); padding: 10px; border-radius: 6px; margin-top: 8px; font-size: 0.9rem; color: var(--verde); font-weight: 500; white-space: pre-line; }
+    .loader { text-align: center; padding: 30px; font-weight: bold; color: var(--verde); }
+  </style>
+</head>
+<body>
+
+<header>🌱 Manejo Agronómico Viveros</header>
+
+<div class="container">
+  <div class="tabs">
+    <button class="tab active" id="btn-tab-alertas" onclick="verTab('alertas', this)">🔔 Pendientes (<span id="cont-alertas">0</span>)</button>
+    <button class="tab" id="btn-tab-reportar" onclick="verTab('reportar', this)">📝 Reportar</button>
+    <button class="tab" id="btn-tab-historial" onclick="verTab('historial', this)">📋 Historial (<span id="cont-historial">0</span>)</button>
+  </div>
+
+  <div id="loader" class="loader">Cargando datos de Google Sheets...</div>
+
+  <!-- VISTA 1: PENDIENTES CON FILTRO -->
+  <div id="vista-alertas" class="hidden">
+    <div class="filtro-box">
+      <label>🔍 Filtrar pendientes por vivero:</label>
+      <select id="filtro-vivero-alertas" onchange="renderizarAlertas()">
+        <option value="TODOS">-- Todos los viveros --</option>
+      </select>
+    </div>
+    <div id="lista-alertas"></div>
+  </div>
+
+  <!-- VISTA 2: FORMULARIO DE REPORTE -->
+  <div id="vista-reportar" class="hidden">
+    <div class="card">
+      <form id="form-reporte" onsubmit="enviarReporte(event)">
+        <label>1. Selecciona el Vivero</label>
+        <select id="sel-vivero" required onchange="actualizarAplicaciones()">
+          <option value="">-- Elige un vivero --</option>
+        </select>
+
+        <label>2. Aplicación / Producto</label>
+        <select id="sel-aplicacion" required onchange="mostrarDosisSugerida()">
+          <option value="">-- Primero elige el vivero --</option>
+        </select>
+        <div id="box-dosis" class="info-dosis hidden"></div>
+
+        <label>3. Fecha de Aplicación</label>
+        <input type="date" id="inp-fecha" required>
+
+        <label>4. Dosis Real Aplicada</label>
+        <input type="text" id="inp-dosis" placeholder="Ej. 0.15 L / mz" required>
+
+        <label>5. Observaciones (Opcional)</label>
+        <textarea id="inp-obs" rows="2" placeholder="Condiciones de clima, lote, responsable..."></textarea>
+
+        <button type="submit" class="submit" id="btn-enviar">✅ Enviar Reporte a Sheets</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- VISTA 3: HISTORIAL DE REPORTES -->
+  <div id="vista-historial" class="hidden">
+    <div class="filtro-box">
+      <label>🔍 Filtrar historial por vivero:</label>
+      <select id="filtro-vivero-historial" onchange="renderizarHistorial()">
+        <option value="TODOS">-- Todos los viveros --</option>
+      </select>
+    </div>
+    <div id="lista-historial"></div>
+  </div>
+</div>
+
+<script>
+  const URL_API = "https://script.google.com/macros/s/AKfycbyp1wwcccPQiir5ZBM_wvpiWIoxrqoeXy7CvWljUQODxCmUbG_M1Z8V1wa9j8nco-Nqeg/exec";
+  let datosGlobales = { viveros: [], plan: [], reportes: [] };
+  let mapaViveros = {};
+
+  document.getElementById("inp-fecha").valueAsDate = new Date();
+
+  async function cargarDatos() {
+    try {
+      const res = await fetch(URL_API);
+      datosGlobales = await res.json();
+      document.getElementById("loader").classList.add("hidden");
+      document.getElementById("vista-alertas").classList.remove("hidden");
+      inicializarSelectores();
+      renderizarAlertas();
+      renderizarHistorial();
+    } catch (err) {
+      document.getElementById("loader").innerHTML = "❌ Error al conectar con Google Sheets.";
+    }
+  }
+
+  function inicializarSelectores() {
+    const selVivero = document.getElementById("sel-vivero");
+    const filtroAlertas = document.getElementById("filtro-vivero-alertas");
+    const filtroHistorial = document.getElementById("filtro-vivero-historial");
+
+    const valFiltroA = filtroAlertas.value;
+    const valFiltroH = filtroHistorial.value;
+
+    selVivero.innerHTML = '<option value="">-- Elige un vivero --</option>';
+    filtroAlertas.innerHTML = '<option value="TODOS">-- Todos los viveros --</option>';
+    filtroHistorial.innerHTML = '<option value="TODOS">-- Todos los viveros --</option>';
+    mapaViveros = {};
+
+    datosGlobales.viveros.forEach(function(v) {
+      let id = v[0], nombre = v[1], tipo = v[2], fechaSiembra = v[3];
+      if (!id || !fechaSiembra) return;
+
+      mapaViveros[String(id)] = nombre;
+
+      let opt1 = document.createElement("option");
+      opt1.value = id;
+      opt1.dataset.tipo = tipo;
+      opt1.textContent = nombre + " (ID: " + id + ")";
+      selVivero.appendChild(opt1);
+
+      let opt2 = document.createElement("option");
+      opt2.value = String(id);
+      opt2.textContent = nombre + " (ID: " + id + ")";
+      filtroAlertas.appendChild(opt2);
+
+      let opt3 = document.createElement("option");
+      opt3.value = String(id);
+      opt3.textContent = nombre + " (ID: " + id + ")";
+      filtroHistorial.appendChild(opt3);
+    });
+
+    filtroAlertas.value = valFiltroA || "TODOS";
+    filtroHistorial.value = valFiltroH || "TODOS";
+  }
+
+  function renderizarAlertas() {
+    const listaAlertas = document.getElementById("lista-alertas");
+    const filtroSeleccionado = document.getElementById("filtro-vivero-alertas").value;
+    listaAlertas.innerHTML = "";
+
+    const hoy = new Date();
+    hoy.setHours(0, 0, 0, 0);
+    let totalAlertas = 0;
+
+    datosGlobales.viveros.forEach(function(v) {
+      let id = v[0], nombre = v[1], tipo = v[2], fechaSiembra = v[3];
+      if (!id || !fechaSiembra) return;
+      if (filtroSeleccionado !== "TODOS" && String(id) !== filtroSeleccionado) return;
+
+      let fSiembra = new Date(fechaSiembra);
+      fSiembra.setHours(0, 0, 0, 0);
+      let dds = Math.floor((hoy - fSiembra) / (1000 * 60 * 60 * 24));
+
+      datosGlobales.plan.forEach(function(p) {
+        let tipoPlan = p[0], diaRec = Number(p[1]), aplicacion = p[2], dosis = p[3];
+        if (!tipoPlan || tipo === tipoPlan) {
+          let faltan = diaRec - dds;
+          let yaHecha = datosGlobales.reportes.some(function(r) {
+            return String(r[1]) === String(id) && r[3] === aplicacion;
+          });
+
+          if (!yaHecha && faltan <= 3) {
+            totalAlertas++;
+            let esVencida = faltan <= 0;
+            let textoEstado = faltan < 0 ? "Vencida hace " + Math.abs(faltan) + " días" :
+                              faltan === 0 ? "¡TOCA HOY!" : "En " + faltan + " días";
+            let dosisLimpia = String(dosis || "").replace(/\n/g, ", ");
+
+            const card = document.createElement("div");
+            card.className = "card alerta " + (esVencida ? "vencida" : "");
+            card.innerHTML = '<span class="badge ' + (esVencida ? 'vencida' : '') + '">' + textoEstado + '</span>' +
+              '<h3 style="margin:8px 0 4px 0;">' + aplicacion + '</h3>' +
+              '<p style="margin:0; font-size:0.9rem;"><strong>Vivero:</strong> ' + nombre + ' — <em>' + dds + ' DDS (Plan: Día ' + diaRec + ')</em></p>' +
+              '<p style="margin:4px 0 10px 0; font-size:0.9rem;"><strong>Producto/Dosis:</strong> ' + dosisLimpia + '</p>';
+
+            const btn = document.createElement("button");
+            btn.textContent = "📝 Reportar ahora";
+            btn.style.cssText = "background:#1b5e20; color:white; border:none; padding:8px 12px; border-radius:6px; font-weight:bold; cursor:pointer;";
+            btn.onclick = function() { prepararReporte(id, aplicacion, dosisLimpia); };
+            card.appendChild(btn);
+            listaAlertas.appendChild(card);
+          }
+        }
+      });
+    });
+
+    document.getElementById("cont-alertas").textContent = totalAlertas;
+    if (totalAlertas === 0) {
+listaAlertas.innerHTML = '🎉 ¡Todo al día! No hay aplicaciones pendientes para esta selección.';
+}
+}
+function renderizarHistorial() {
+const listaHistorial = document.getElementById("lista-historial");
+const filtroSeleccionado = document.getElementById("filtro-vivero-historial").value;
+listaHistorial.innerHTML = "";
+let reportesFiltrados = datosGlobales.reportes.filter(function(r) {
+if (!r || !r[1]) return false;
+if (filtroSeleccionado !== "TODOS" && String(r[1]) !== filtroSeleccionado) return false;
+return true;
+}).slice().reverse();
+document.getElementById("cont-historial").textContent = reportesFiltrados.length;
+if (reportesFiltrados.length === 0) {
+listaHistorial.innerHTML = '📭 Aún no hay reportes registrados para esta selección.';
+return;
+}
+reportesFiltrados.forEach(function(r) {
+let idVivero = r[1];
+let nombreVivero = mapaViveros[String(idVivero)] || r[2] || ("Vivero " + idVivero);
+let aplicacion = r[3] || "";
+let fechaApp = r[4] ? String(r[4]).split("T")[0] : "";
+let dosis = r[5] || "";
+let obs = r[6] || "";
+const card = document.createElement("div");
+card.className = "card historial-card";
+card.innerHTML = '✅ Aplicado: ' + fechaApp + '' +
+'' + aplicacion + '' +
+'Vivero: ' + nombreVivero + ' (ID: ' + idVivero + ')' +
+'Dosis aplicada: ' + dosis + '' +
+(obs ? 'Obs: ' + obs + '' : '');
+listaHistorial.appendChild(card);
+});
+}
+function actualizarAplicaciones() {
+const selVivero = document.getElementById("sel-vivero");
+const selApp = document.getElementById("sel-aplicacion");
+const optSel = selVivero.options[selVivero.selectedIndex];
+const tipoSeleccionado = optSel ? optSel.dataset.tipo : "";
+selApp.innerHTML = '-- Elige la aplicación --';
+document.getElementById("box-dosis").classList.add("hidden");
+if (!tipoSeleccionado) return;
+datosGlobales.plan.forEach(function(p) {
+if (!p[0] || p[0] === tipoSeleccionado) {
+let opt = document.createElement("option");
+opt.value = p[2];
+opt.dataset.dosis = String(p[3] || "").replace(/\n/g, ", ");
+opt.textContent = "Día " + p[1] + ": " + p[2];
+selApp.appendChild(opt);
+}
+});
+}
+function mostrarDosisSugerida() {
+const selApp = document.getElementById("sel-aplicacion");
+const optSel = selApp.options[selApp.selectedIndex];
+const dosis = optSel ? optSel.dataset.dosis : "";
+const box = document.getElementById("box-dosis");
+if (dosis) {
+box.textContent = "💡 Sugerido en plan: " + dosis;
+box.classList.remove("hidden");
+document.getElementById("inp-dosis").value = dosis;
+} else {
+box.classList.add("hidden");
+}
+}
+function prepararReporte(idVivero, aplicacion, dosis) {
+verTab("reportar", document.getElementById("btn-tab-reportar"));
+const selVivero = document.getElementById("sel-vivero");
+selVivero.value = idVivero;
+actualizarAplicaciones();
+document.getElementById("sel-aplicacion").value = aplicacion;
+mostrarDosisSugerida();
+}
+async function enviarReporte(e) {
+e.preventDefault();
+const btn = document.getElementById("btn-enviar");
+btn.disabled = true;
+btn.textContent = "Enviando a Google Sheets...";
+const selVivero = document.getElementById("sel-vivero");
+const payload = {
+idVivero: selVivero.value,
+tipoVivero: selVivero.options[selVivero.selectedIndex].dataset.tipo,
+aplicacion: document.getElementById("sel-aplicacion").value,
+fechaAplicacion: document.getElementById("inp-fecha").value,
+dosisAplicada: document.getElementById("inp-dosis").value,
+observaciones: document.getElementById("inp-obs").value
+};
+try {
+await fetch(URL_API, {
+method: "POST",
+mode: "no-cors",
+body: JSON.stringify(payload)
+});
+alert("✅ ¡Reporte guardado en Google Sheets!");
+document.getElementById("form-reporte").reset();
+document.getElementById("inp-fecha").valueAsDate = new Date();
+document.getElementById("box-dosis").classList.add("hidden");
+verTab("alertas", document.getElementById("btn-tab-alertas"));
+cargarDatos();
+} catch (err) {
+alert("❌ Error al enviar. Revisa tu conexión a internet.");
+} finally {
+btn.disabled = false;
+btn.textContent = "✅ Enviar Reporte a Sheets";
+}
+}
+function verTab(vista, btn) {
+document.querySelectorAll(".tab").forEach(function(t) { t.classList.remove("active"); });
+btn.classList.add("active");
+document.getElementById("vista-alertas").classList.toggle("hidden", vista !== "alertas");
+document.getElementById("vista-reportar").classList.toggle("hidden", vista !== "reportar");
+document.getElementById("vista-historial").classList.toggle("hidden", vista !== "historial");
+}
+cargarDatos();
+</script></body></html>
